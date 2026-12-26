@@ -63,8 +63,9 @@ default_artefact() {
 	fi
 }
 
-IPK=${IPK:-$(default_artefact 'openwrt-mcp_*.ipk')}
-APK=${APK:-$(default_artefact 'openwrt-mcp-*.apk')}
+VERSION=$(sed -n 's/^var version = "\(.*\)"/\1/p' "$REPO/main.go")
+IPK=${IPK:-$(default_artefact "openwrt-mcp_${VERSION}_*.ipk")}
+APK=${APK:-$(default_artefact "openwrt-mcp-${VERSION}-r*.apk")}
 # OpenWrt publishes its OCI platform string as the package architecture; plain
 # "linux/arm64" fails with "no matching manifest" even though it is the same silicon.
 ROOTFS_IMAGE=${ROOTFS_IMAGE:-openwrt/rootfs:aarch64_generic-25.12.4}
@@ -191,12 +192,19 @@ if [ ! -x /usr/bin/openwrt-mcp ]; then
 	exit 1
 fi
 # No "stat -c" here -- this rootfs is busybox, not coreutils -- so parse busybox's
-# "ls -l" instead. The permission string is always the first field.
+# "ls -l" / "ls -ln" instead.
 perm=$(ls -l /etc/config/openwrt-mcp | awk '{print $1}')
 if [ "$perm" != "-rw-r--r--" ]; then
 	echo "FAIL [4/8] check_modes: /etc/config/openwrt-mcp is $perm, want -rw-r--r-- (644)"
 	exit 1
 fi
+for f in /usr/bin/openwrt-mcp /etc/init.d/openwrt-mcp /etc/config/openwrt-mcp /lib/upgrade/keep.d/openwrt-mcp /usr/lib/oui-httpd/rpc/openwrt-mcp; do
+	owner=$(ls -ln "$f" | awk '{print $3":"$4}')
+	if [ "$owner" != "0:0" ]; then
+		echo "FAIL [4/8] check_modes: $f is owned by $owner, want 0:0 (root:root)"
+		exit 1
+	fi
+done
 echo "PASS [4/8] check_modes"
 
 # ---- 5. service enabled ----

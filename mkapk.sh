@@ -116,9 +116,29 @@ chmod 0755 "$BUILD/post-install" "$BUILD/pre-deinstall"
 # probing for the subcommand is the check, not the version string.
 run_mkpkg() {
 	if command -v apk >/dev/null 2>&1 && apk mkpkg --help >/dev/null 2>&1; then
-		apk mkpkg "$@"
+		find "$DATA" -type d -exec chmod 0755 {} +
+		if [ "$(id -u)" -ne 0 ] && command -v fakeroot >/dev/null 2>&1; then
+			fakeroot sh -c 'chown -R 0:0 "$1" && shift && exec apk mkpkg "$@"' sh "$DATA" "$@" --files "$DATA" --output "$BUILD/$OUT"
+		elif [ "$(id -u)" -eq 0 ]; then
+			chown -R 0:0 "$DATA"
+			apk mkpkg "$@" --files "$DATA" --output "$BUILD/$OUT"
+		else
+			echo "mkapk.sh: warning: non-root host apk mkpkg preserves caller UID/GID; install fakeroot or use docker" >&2
+			apk mkpkg "$@" --files "$DATA" --output "$BUILD/$OUT"
+		fi
 	elif command -v docker >/dev/null 2>&1; then
-		docker run --rm -v "$BUILD:$BUILD" -w "$BUILD" "$ALPINE" apk mkpkg "$@"
+		# apk mkpkg records UID/GID straight from --files. Without chown 0:0, a file
+		# staged by UID 1000 installs as nobody:nogroup (65534:65534) on OpenWrt.
+		# Copy inside the container so we do not leave root-owned files in $BUILD.
+		docker run --rm -v "$BUILD:$BUILD" -w "$BUILD" "$ALPINE" sh -c '
+			set -eu
+			data=$1; out=$2; uid=$3; gid=$4; shift 4
+			cp -a "$data" /tmp/pkgroot
+			chown -R 0:0 /tmp/pkgroot
+			find /tmp/pkgroot -type d -exec chmod 0755 {} +
+			apk mkpkg "$@" --files /tmp/pkgroot --output "$out"
+			chown "$uid:$gid" "$out"
+		' sh "$DATA" "$BUILD/$OUT" "$(id -u)" "$(id -g)" "$@"
 	else
 		echo "mkapk.sh: need either apk-tools v3 on PATH or docker to run $ALPINE" >&2
 		echo "mkapk.sh: apk v3 is the only writer of the package format; see the header" >&2
@@ -139,9 +159,7 @@ run_mkpkg \
 	--info "description:MCP server hosted on the router. Exposes ubus, uci and logs to an AI agent over loopback, behind bearer auth, standing policies and an audit log." \
 	--info "depends:libc ubus ubox" \
 	--script "post-install:$BUILD/post-install" \
-	--script "pre-deinstall:$BUILD/pre-deinstall" \
-	--files "$DATA" \
-	--output "$BUILD/$OUT"
+	--script "pre-deinstall:$BUILD/pre-deinstall"
 
 rm -f "$SRC/$OUT"
 cp "$BUILD/$OUT" "$SRC/$OUT"
