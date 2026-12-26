@@ -253,3 +253,35 @@ func TestAppendPolicyRoundTrips(t *testing.T) {
 		t.Fatal("scope outside the grant was authorised")
 	}
 }
+
+func TestAuthoriseAnonymousUCISection(t *testing.T) {
+	cases := []struct {
+		name   string
+		grant  string
+		scope  string
+		wantOK bool
+	}{
+		{"exact anonymous section option", "system.@system[0].description", "system.@system[0].description", true},
+		{"wildcard under anonymous section", "system.@system[0].*", "system.@system[0].hostname", true},
+		{"negative index", "system.@system[-1].hostname", "system.@system[-1].hostname", true},
+		{"existing backslash-escaped workaround", `system.@system\[0\].description`, "system.@system[0].description", true},
+		{"escaped backslash before bare bracket", `a\\[0]`, `a\[0]`, true},
+		{"does not treat [0] as character class", "system.@system[0].description", "system.@system0.description", false},
+		{"does not match different index", "system.@system[0].*", "system.@system[1].hostname", false},
+		{"does not treat [0-9] as range", "x.[0-9]", "x.5", false},
+		{"exec literal bracket binary", "/usr/bin/[", "/usr/bin/[", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{Policies: []*Policy{{
+				Client: "claude-code", Tools: []string{"uci_apply"},
+				Scopes: []string{tc.grant}, MaxPerMin: 60, Enabled: true,
+			}}}
+			ok, reason := cfg.Authorise("claude-code", "uci_apply", []string{tc.scope}, time.Now())
+			if ok != tc.wantOK {
+				t.Fatalf("grant %q vs scope %q: got %v (want %v), reason=%q",
+					tc.grant, tc.scope, ok, tc.wantOK, reason)
+			}
+		})
+	}
+}

@@ -312,11 +312,38 @@ func matchAny(globs []string, s string) bool {
 		if g == "*" {
 			return true
 		}
-		if ok, err := path.Match(g, s); err == nil && ok {
+		if ok, err := path.Match(escapeScopeBrackets(g), s); err == nil && ok {
 			return true
 		}
 	}
 	return false
+}
+
+// escapeScopeBrackets escapes bare '[' and ']' so anonymous UCI sections like
+// "system.@system[0].description" match literally instead of being parsed by path.Match
+// as character classes. Existing escaped forms ("\[0\]") stay escaped.
+func escapeScopeBrackets(g string) string {
+	if !strings.ContainsAny(g, "[]") {
+		return g
+	}
+	var b strings.Builder
+	b.Grow(len(g) + 4)
+	for i := 0; i < len(g); i++ {
+		switch g[i] {
+		case '\\':
+			b.WriteByte('\\')
+			if i+1 < len(g) {
+				i++
+				b.WriteByte(g[i])
+			}
+		case '[', ']':
+			b.WriteByte('\\')
+			b.WriteByte(g[i])
+		default:
+			b.WriteByte(g[i])
+		}
+	}
+	return b.String()
 }
 
 func contains(hay []string, needle string) bool {
